@@ -1,0 +1,74 @@
+name: Update website draft preview
+
+on:
+  workflow_dispatch:
+  schedule:
+    # GitHub may delay scheduled runs. Manual dispatch is available for an immediate refresh.
+    - cron: '*/5 * * * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: website-draft-preview
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out preview automation
+        uses: actions/checkout@v4
+
+      - name: Check draft pull request
+        id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api repos/alaza/alaza.github.io/pulls/1 > "$RUNNER_TEMP/pr.json"
+          python3 - <<'PY'
+          import json, os
+          with open(os.environ['RUNNER_TEMP'] + '/pr.json', encoding='utf-8') as f:
+              pr = json.load(f)
+          head = pr['head']
+          if pr['state'] == 'open' and ((head.get('repo') or {}).get('full_name', '').lower() != 'alaza/alaza.github.io' or head['ref'] != 'draft/homepage-ideas-role-copy'):
+              raise SystemExit('PR #1 no longer points to the expected repository and branch; refusing to publish.')
+          with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as out:
+              print('state=' + pr['state'], file=out)
+              print('sha=' + head['sha'], file=out)
+          PY
+
+      - name: Check out the exact PR head
+        if: steps.pr.outputs.state == 'open'
+        uses: actions/checkout@v4
+        with:
+          repository: alaza/alaza.github.io
+          ref: ${{ steps.pr.outputs.sha }}
+          path: source
+          persist-credentials: false
+
+      - name: Build preview or retirement page
+        env:
+          PR_STATE: ${{ steps.pr.outputs.state }}
+          PR_SHA: ${{ steps.pr.outputs.sha }}
+        run: python3 scripts/build_preview.py
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _preview
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Publish preview
+        id: deployment
+        uses: actions/deploy-pages@v4
