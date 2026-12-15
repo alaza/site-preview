@@ -45,4 +45,6 @@ else:
         path.write_text(text, encoding='utf-8')
     (DEST / 'preview-commit.txt').write_text(os.environ.get('PR_SHA', '') + '\n', encoding='utf-8')
 
+if os.environ.get('PR_STATE') != 'open':
+    (DEST / 'preview-commit.txt').write_text('retired\n', encoding='utf-8')
 (DEST / '.nojekyll').touch()

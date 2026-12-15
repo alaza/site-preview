@@ -16,6 +16,8 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    outputs:
+      changed: ${{ steps.live.outputs.changed }}
     steps:
       - name: Check out preview automation
         uses: actions/checkout@v4
@@ -39,8 +41,22 @@ jobs:
               print('sha=' + head['sha'], file=out)
           PY
 
+      - name: Compare with the published preview
+        id: live
+        env:
+          WANT: ${{ steps.pr.outputs.state == 'open' && steps.pr.outputs.sha || 'retired' }}
+        run: |
+          set -uo pipefail
+          live=$(curl -fsSL --max-time 20 "https://alexandroslazaridis.com/site-preview/preview-commit.txt" 2>/dev/null | tr -d '[:space:]' || true)
+          if [ "${{ github.event_name }}" != "workflow_dispatch" ] && [ "$live" = "$WANT" ]; then
+            echo "Preview already shows $WANT; skipping deploy."
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Check out the exact PR head
-        if: steps.pr.outputs.state == 'open'
+        if: steps.pr.outputs.state == 'open' && steps.live.outputs.changed == 'true'
         uses: actions/checkout@v4
         with:
           repository: alaza/alaza.github.io
@@ -49,18 +65,21 @@ jobs:
           persist-credentials: false
 
       - name: Build preview or retirement page
+        if: steps.live.outputs.changed == 'true'
         env:
           PR_STATE: ${{ steps.pr.outputs.state }}
           PR_SHA: ${{ steps.pr.outputs.sha }}
         run: python3 scripts/build_preview.py
 
       - name: Upload Pages artifact
+        if: steps.live.outputs.changed == 'true'
         uses: actions/upload-pages-artifact@v3
         with:
           path: _preview
 
   deploy:
     needs: build
+    if: needs.build.outputs.changed == 'true'
     runs-on: ubuntu-latest
     permissions:
       pages: write
